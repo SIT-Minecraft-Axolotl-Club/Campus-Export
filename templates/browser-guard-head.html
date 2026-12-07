@@ -1,0 +1,434 @@
+<!-- ===================== browser-guard:start（微信 / QQ 内置浏览器引导遮罩） =====================
+         微信、QQ 等 App 的内置浏览器无法正常加载 / 操作本页（Leaflet 拖动、WebGL 实景都会出问题），
+         因此在 <head> 里先做一次 UA 判定；命中时给 <html> 加上 la-browser-guard 类，
+         由下面的样式盖一层全屏提示，引导用户「在浏览器中打开」。
+         普通桌面浏览器、手机系统浏览器（Safari / Chrome / 各家自带浏览器）完全不受影响。
+         调试 / 关闭：
+           ?browser-guard=on   强制显示（桌面也能预览）
+           ?browser-guard=off  本次强制关闭
+           window.campusExporterConfig.ui.browserGuard = false 可整站关闭
+         这一段由 LiveAtlas 的 deploy/index.template.html 同步而来，改遮罩时两边一起改。
+         ===================== browser-guard:end ===================== -->
+    <script>
+        (function () {
+            try {
+                var config = window.campusExporterConfig || {};
+                if (config.ui && config.ui.browserGuard === false) return;
+
+                var ua = navigator.userAgent || '';
+                var mobile = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(ua);
+                // 微信（含 Windows / Mac 客户端）、企业微信、QQ 客户端内置浏览器
+                var wechat = /MicroMessenger/i.test(ua);
+                var wecom = /wxwork/i.test(ua);
+                var qq = /\bQQ\/\d/i.test(ua);
+                // UA 被改写时用 JSBridge 兜底（微信 WebView 会注入 WeixinJSBridge）
+                var bridge = false;
+                try {
+                    bridge = typeof window.WeixinJSBridge !== 'undefined';
+                } catch (error) {
+                }
+                if (!wechat && bridge) wechat = true;
+
+                var rule = /[?&]browser-guard=(on|off|1|0|debug)(?:[&#]|$)/.exec(location.search);
+                var forced = rule ? rule[1] : '';
+                var dismissed = false;
+                try {
+                    dismissed = sessionStorage.getItem('campusExporterGuardDismissed') === '1';
+                } catch (error) {
+                }
+
+                var reason = null;
+                if (forced === 'debug') {
+                    reason = 'debug';
+                } else if (forced === 'on' || forced === '1') {
+                    reason = wecom ? 'wecom' : wechat ? 'wechat' : qq ? 'qq' : 'generic';
+                } else if (forced !== 'off' && forced !== '0' && !dismissed) {
+                    if (wecom) reason = 'wecom';
+                    else if (wechat) reason = 'wechat';
+                    else if (qq && mobile) reason = 'qq';
+                }
+
+                window.__ceBrowserGuardInfo = {
+                    ua: ua,
+                    mobile: mobile,
+                    wechat: wechat,
+                    wecom: wecom,
+                    qq: qq,
+                    bridge: bridge,
+                    forced: forced,
+                    reason: reason
+                };
+                if (!reason) return;
+
+                window.__ceBrowserGuard = reason;
+                document.documentElement.className += ' la-browser-guard';
+            } catch (error) {
+            }
+        })();
+    </script>
+
+    <style>
+        /* 微信 / QQ 内置浏览器引导遮罩 */
+        html.la-browser-guard,
+        html.la-browser-guard body {
+            height: 100% !important;
+            overflow: hidden !important;
+            overscroll-behavior: none;
+        }
+
+        html.la-browser-guard #splash,
+        html.la-browser-guard noscript {
+            display: none !important;
+        }
+
+        /* 地图先不显示（保留尺寸，退出遮罩后不用重排） */
+        html.la-browser-guard #app {
+            visibility: hidden !important;
+            pointer-events: none !important;
+        }
+
+        #la-browser-guard {
+            display: none;
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            z-index: 2147483647;
+            box-sizing: border-box;
+            padding: calc(2.4rem + env(safe-area-inset-top, 0px)) 2rem calc(2.4rem + env(safe-area-inset-bottom, 0px));
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            background-color: #0f0f11;
+            background-image:
+                radial-gradient(ellipse at 64% 0%, rgba(104, 205, 134, 0.16), transparent 58%),
+                linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+            background-size: auto, 3.2rem 3.2rem, 3.2rem 3.2rem;
+            color: rgba(255, 255, 255, 0.88);
+            font-family: inherit;
+            font-size: 1.5rem;
+            line-height: 1.7;
+            text-align: center;
+            text-shadow: none;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        html.la-browser-guard #la-browser-guard {
+            display: flex;
+        }
+
+        /* 右上角菜单胶囊 + 指引箭头 */
+        #la-browser-guard__pointer {
+            position: fixed;
+            top: 0;
+            right: 0;
+            width: 15rem;
+            height: 15rem;
+            pointer-events: none;
+        }
+
+        .la-bg-capsule {
+            position: absolute;
+            top: calc(0.8rem + env(safe-area-inset-top, 0px));
+            right: 1rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.6rem;
+            height: 3.2rem;
+            padding: 0 1.1rem;
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 1.6rem;
+            background: rgba(0, 0, 0, 0.6);
+            color: #fff;
+            font-size: 1.6rem;
+            letter-spacing: 0.16rem;
+            line-height: 1;
+            animation: la-bg-pulse 1.9s ease-in-out infinite;
+        }
+
+        .la-bg-capsule__divider {
+            width: 1px;
+            height: 1.6rem;
+            background: rgba(255, 255, 255, 0.25);
+        }
+
+        .la-bg-arrow {
+            position: absolute;
+            top: 3.6rem;
+            right: 1.4rem;
+            width: 9.6rem;
+            height: 9.6rem;
+            color: #68cd86;
+            opacity: 0.85;
+            animation: la-bg-bob 2.6s ease-in-out infinite;
+        }
+
+        .la-bg-arrow path {
+            stroke-dasharray: 1 9;
+            animation: la-bg-dash 2s linear infinite;
+        }
+
+        @keyframes la-bg-pulse {
+            0%, 100% {
+                box-shadow: 0 0 0 0.3rem rgba(104, 205, 134, 0.1), 0 0 1.8rem rgba(104, 205, 134, 0.35);
+            }
+            50% {
+                box-shadow: 0 0 0 0.7rem rgba(104, 205, 134, 0.04), 0 0 3rem rgba(104, 205, 134, 0.7);
+            }
+        }
+
+        @keyframes la-bg-bob {
+            0%, 100% {
+                transform: translate3d(0, 0, 0);
+            }
+            50% {
+                transform: translate3d(-0.4rem, 0.6rem, 0);
+            }
+        }
+
+        @keyframes la-bg-dash {
+            to {
+                stroke-dashoffset: -60;
+            }
+        }
+
+        .la-bg-card {
+            position: relative;
+            margin: auto;
+            width: 100%;
+            max-width: 46rem;
+            box-sizing: border-box;
+            padding: 3.2rem 2.6rem 2.4rem;
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            border-radius: 1.8rem;
+            background: rgba(28, 28, 31, 0.94);
+            box-shadow: 0 2.4rem 6rem rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        }
+
+        .la-bg-icon {
+            display: block;
+            width: 6.4rem;
+            height: 6.4rem;
+            margin: 0 auto 1.6rem;
+            color: #68cd86;
+        }
+
+        .la-bg-title {
+            margin: 0 0 1.2rem;
+            font-size: 2.1rem;
+            font-weight: 600;
+            line-height: 1.4;
+            letter-spacing: 0.05rem;
+            color: #fff;
+        }
+
+        .la-bg-desc {
+            margin: 0 0 2rem;
+            font-size: 1.4rem;
+            line-height: 1.7;
+            color: rgba(255, 255, 255, 0.62);
+        }
+
+        .la-bg-desc strong {
+            color: #68cd86;
+            font-weight: 600;
+        }
+
+        .la-bg-steps {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 0.4rem;
+            margin: 0 0 2.4rem;
+            padding: 1.4rem 1.2rem;
+            border: 1px dashed rgba(104, 205, 134, 0.45);
+            border-radius: 1.2rem;
+            background: rgba(104, 205, 134, 0.08);
+            font-size: 1.5rem;
+            line-height: 1.6;
+            color: rgba(255, 255, 255, 0.9);
+        }
+
+        .la-bg-steps strong {
+            color: #a8f0bd;
+            font-weight: 600;
+        }
+
+        .la-bg-kebab {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 2.8rem;
+            height: 2.6rem;
+            padding: 0 0.7rem;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 1.3rem;
+            background: rgba(255, 255, 255, 0.12);
+            font-size: 1.4rem;
+            letter-spacing: 0.1rem;
+            line-height: 1;
+            color: #fff;
+        }
+
+        .la-bg-actions {
+            display: flex;
+            gap: 1rem;
+        }
+
+        #la-browser-guard .la-bg-btn {
+            flex: 1 1 0;
+            min-height: 4.4rem;
+            padding: 1.2rem 1rem;
+            border: none;
+            border-radius: 1rem;
+            background: #68cd86;
+            color: #08170d;
+            font-family: inherit;
+            font-size: 1.5rem;
+            font-weight: 600;
+            line-height: 1.2;
+            text-shadow: none;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            box-shadow: 0 0.4rem 0 #3f8f56;
+            transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.2s ease;
+        }
+
+        #la-browser-guard .la-bg-btn:active {
+            transform: translateY(0.3rem);
+            box-shadow: 0 0.1rem 0 #3f8f56;
+        }
+
+        #la-browser-guard .la-bg-btn--ghost {
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: rgba(255, 255, 255, 0.78);
+            font-weight: 400;
+            box-shadow: none;
+        }
+
+        #la-browser-guard .la-bg-btn--ghost:active {
+            transform: none;
+            background: rgba(255, 255, 255, 0.06);
+        }
+
+        #la-browser-guard .la-bg-btn:hover {
+            background-color: #79dc95;
+        }
+
+        #la-browser-guard .la-bg-btn--ghost:hover {
+            background-color: rgba(255, 255, 255, 0.1);
+        }
+
+        .la-bg-status {
+            min-height: 1.9rem;
+            margin: 1rem 0 0;
+            font-size: 1.3rem;
+            line-height: 1.5;
+            color: #a8f0bd;
+        }
+
+        .la-bg-status.is-error {
+            color: #ff9d8a;
+        }
+
+        .la-bg-urlwrap {
+            margin-top: 1.2rem;
+            text-align: left;
+        }
+
+        .la-bg-urlwrap > span {
+            display: block;
+            margin-bottom: 0.4rem;
+            font-size: 1.2rem;
+            color: rgba(255, 255, 255, 0.4);
+        }
+
+        .la-bg-url {
+            margin: 0;
+            max-height: 8.4rem;
+            overflow-y: auto;
+            padding: 0.8rem 1rem;
+            border-radius: 0.8rem;
+            background: rgba(0, 0, 0, 0.35);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 1.2rem;
+            line-height: 1.5;
+            color: rgba(255, 255, 255, 0.55);
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;            word-break: break-all;
+            -webkit-user-select: all;
+            user-select: all;
+        }
+
+        .la-bg-foot {
+            margin: 1.6rem 0 0;
+            font-size: 1.2rem;
+            line-height: 1.6;
+            color: rgba(255, 255, 255, 0.35);
+        }
+
+        #la-browser-guard.is-debug #la-browser-guard__pointer {
+            display: none;
+        }
+
+        #la-browser-guard.is-debug .la-bg-foot {
+            display: none;
+        }
+
+        #la-browser-guard.is-debug .la-bg-url {
+            max-height: 26rem;
+            text-align: left;
+            color: rgba(255, 255, 255, 0.72);
+        }
+
+        @media (max-height: 720px), (max-width: 340px) {
+            #la-browser-guard__pointer {
+                display: none;
+            }
+
+            .la-bg-card {
+                padding: 2.4rem 2rem 2rem;
+            }
+
+            .la-bg-icon {
+                width: 4.8rem;
+                height: 4.8rem;
+                margin-bottom: 1rem;
+            }
+
+            .la-bg-title {
+                font-size: 1.9rem;
+            }
+
+            .la-bg-desc {
+                margin-bottom: 1.6rem;
+            }
+        }
+
+        @media (max-height: 480px) {
+            .la-bg-icon,
+            .la-bg-urlwrap,
+            .la-bg-foot {
+                display: none;
+            }
+
+            .la-bg-title {
+                font-size: 1.8rem;
+            }
+
+            .la-bg-desc {
+                margin-bottom: 1.2rem;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .la-bg-capsule,
+            .la-bg-arrow,
+            .la-bg-arrow path {
+                animation: none;
+            }
+        }
+    </style>

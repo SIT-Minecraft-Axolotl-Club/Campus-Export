@@ -1,0 +1,6 @@
+Flask>=3,<4
+numpy
+scipy
+Pillow
+numba
+waitress

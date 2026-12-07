@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#222222">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>LiveAtlas 实景资源导出器</title>
+  <link rel="stylesheet" href="static/style.css">
+  <script>window.campusExporterConfig = window.campusExporterConfig || {ui: {}};</script>
+  {% include "browser-guard-head.html" %}
+</head>
+<body>
+{% include "browser-guard-body.html" %}
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-text">
+        <h1>实景资源导出器</h1>
+        <p>上传 Java 存档 · 圈选范围 · 导出 campus 资源</p>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip" id="chipClient">原版资源：读取中…</span>
+      <span class="chip" id="chipSupport">支持存档：1.18 – 26.3</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel canvas-panel">
+      <div class="panel-head">
+        <h2>俯视图与选区</h2>
+        <div class="tools">
+          <button class="tool active" data-tool="rect">矩形</button>
+          <button class="tool" data-tool="poly">多边形</button>
+          <button class="tool" data-tool="pan">平移</button>
+          <button class="tool" id="btnUndo">撤销</button>
+          <button class="tool" id="btnClear">清空</button>
+          <button class="tool" id="btnAll" disabled>全选</button>
+        </div>
+      </div>
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="empty" id="canvasEmpty">
+          <strong>还没有载入世界</strong>
+          <span>右侧上传 Java 世界 ZIP（含主世界 region/），这里会自动生成俯视图</span>
+        </div>
+        <canvas id="canvas" hidden></canvas>
+        <div class="hint" id="canvasHint" hidden>拖动框选，或依次点击顶点画多边形 · 滚轮缩放 · 平移模式可拖动画面</div>
+      </div>
+      <div class="canvas-foot">
+        <span id="worldInfo">—</span>
+        <span id="coordInfo"></span>
+        <span id="sizeInfo"></span>
+      </div>
+    </section>
+
+    <section class="panel form-panel">
+      <div class="panel-head"><h2>导出设置</h2></div>
+
+      <div class="field">
+        <label for="file">世界 ZIP</label>
+        <div class="upload-row">
+          <input type="file" id="file" accept=".zip,.mcworld">
+          <button class="primary" id="btnUpload">上传并生成俯视图</button>
+        </div>
+        <small id="uploadInfo">只读取主世界 region；下界、末地会自动忽略。</small>
+      </div>
+
+      <div class="field">
+        <label for="name">资源名</label>
+        <input type="text" id="name" value="campus" maxlength="32">
+      </div>
+
+      <div class="field">
+        <label>高度范围（Y）</label>
+        <div class="row">
+          <input type="number" id="yMin" value="-64" min="-64" max="320" step="4" aria-label="最低 Y">
+          <span class="arrow">→</span>
+          <input type="number" id="yMax" value="188" min="-64" max="320" step="4" aria-label="最高 Y">
+        </div>
+        <div class="presets">
+          <button data-h="-64,188">标准主世界</button>
+          <button data-h="-20,124">常见建筑</button>
+          <button data-h="0,128">超平坦</button>
+        </div>
+        <small>跨度须为 4 的倍数且 ≤252；范围越大转换越慢、包越大。</small>
+      </div>
+
+      <div class="field">
+        <label for="markers">地标（可选）</label>
+        <textarea id="markers" rows="6" placeholder='粘贴 Dynmap 的 marker_world.json（tiles/_markers_/marker_*.json），或简化列表：
+[{"name":"图书馆","x":0,"z":-259,"y":40,"category":"图书馆","description":"..."}]'></textarea>
+        <div class="row between">
+          <small>来自 2D 地图的地标会自动换算 u/v，供实景地图面板使用。</small>
+          <button class="tool" id="btnLoadMarkers">读取示例</button>
+        </div>
+      </div>
+
+      <div class="field build-field">
+        <button class="primary big" id="btnBuild" disabled>开始生成 campus 资源</button>
+        <small id="buildHint">生成后下载 zip，解压覆盖到 campus/assets/ 即可。</small>
+      </div>
+
+      <div class="progress" hidden id="progressBox">
+        <div class="bar"><b id="barFill"></b></div>
+        <div class="progress-meta"><span id="progressText">准备中…</span><span id="progressPct">0%</span></div>
+        <pre class="log" id="log"></pre>
+      </div>
+    </section>
+  </main>
+
+  <section class="result" id="result" hidden>
+    <div class="panel">
+      <div class="panel-head"><h2>导出结果</h2></div>
+      <div class="result-body">
+        <div class="result-main">
+          <dl id="summary"></dl>
+          <div class="actions">
+            <a class="primary big" id="btnDownload" href="#" download>下载 campus 资源包</a>
+            <span class="path" id="outputPath"></span>
+          </div>
+          <div class="campus-note" id="campusNote" hidden></div>
+        </div>
+        <figure class="result-preview">
+          <img id="preview" alt="俯视图">
+          <figcaption>landmarks.map.image → assets/world/overhead.webp</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>window.__CFG__ = {{ config | safe }};</script>
+<script src="static/app.js"></script>
+</body>
+</html>

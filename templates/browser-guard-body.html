@@ -1,0 +1,170 @@
+<!-- ===================== browser-guard:start（微信 / QQ 内置浏览器引导遮罩） ===================== -->
+    <div id="la-browser-guard" role="dialog" aria-modal="true" aria-labelledby="la-bg-title">
+        <div id="la-browser-guard__pointer" aria-hidden="true">
+            <span class="la-bg-capsule">
+                <span>&#183;&#183;&#183;</span>
+                <span class="la-bg-capsule__divider"></span>
+                <span>&#9678;</span>
+            </span>
+            <svg class="la-bg-arrow" viewBox="0 0 100 100" fill="none" focusable="false">
+                <defs>
+                    <marker id="la-bg-arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse"
+                        markerWidth="13" markerHeight="13" orient="auto">
+                        <path d="M 1 1 L 9 5 L 1 9 z" fill="currentColor" stroke="none" />
+                    </marker>
+                </defs>
+                <path d="M 8 96 C 18 68 40 40 84 25" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"
+                    marker-end="url(#la-bg-arrowhead)" />
+            </svg>
+        </div>
+
+        <div class="la-bg-card">
+            <svg class="la-bg-icon" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
+                <rect x="5" y="10" width="54" height="44" rx="7" stroke="currentColor" stroke-width="3.2" />
+                <path d="M5 23 H59" stroke="currentColor" stroke-width="3.2" />
+                <circle cx="12" cy="16.5" r="2.2" fill="currentColor" />
+                <circle cx="20" cy="16.5" r="2.2" fill="currentColor" />
+                <circle cx="28" cy="16.5" r="2.2" fill="currentColor" />
+                <path d="M26 43 L40 29" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />
+                <path d="M30 29 H40 V39" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"
+                    stroke-linejoin="round" />
+            </svg>
+
+            <h1 class="la-bg-title" id="la-bg-title">请在浏览器中打开</h1>
+            <p class="la-bg-desc">
+                当前是在<strong id="la-bg-app">微信</strong>内置浏览器里打开本页，资源导出器无法在 App 内置浏览器里正常上传和转换。
+            </p>
+            <p class="la-bg-steps">
+                点击右上角 <span class="la-bg-kebab">&#183;&#183;&#183;</span> 按钮，选择
+                <strong id="la-bg-action">「在浏览器中打开」</strong>
+            </p>
+
+            <div class="la-bg-actions">
+                <button type="button" class="la-bg-btn" id="la-bg-copy">复制链接</button>
+                <button type="button" class="la-bg-btn la-bg-btn--ghost" id="la-bg-continue">仍然继续访问</button>
+            </div>
+
+            <p class="la-bg-status" id="la-bg-status" role="status" aria-live="polite"></p>
+
+            <div class="la-bg-urlwrap">
+                <span>本页地址（可长按复制）</span>
+                <p class="la-bg-url" id="la-bg-url"></p>
+            </div>
+
+            <p class="la-bg-foot">
+                iOS 上菜单显示为「在 Safari 中打开」，安卓上为「在浏览器打开」；<br />
+                若没有这个选项，请复制上面的链接，粘贴到系统浏览器里访问。
+            </p>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            var byId = function (id) {
+                return document.getElementById(id);
+            };
+            var appNames = {wechat: '微信', wecom: '企业微信', qq: 'QQ', generic: '微信 / QQ', debug: '调试'};
+            var actions = {wechat: '在浏览器中打开', wecom: '在浏览器中打开', qq: '在浏览器打开', generic: '在浏览器中打开'};
+            var url = location.href;
+            var status = byId('la-bg-status');
+            byId('la-bg-url').textContent = url;
+
+            var legacyCopy = function (text) {
+                var area = document.createElement('textarea');
+                area.value = text;
+                area.setAttribute('readonly', 'readonly');
+                area.style.cssText = 'position:fixed;top:-1000px;left:0;opacity:0;';
+                document.body.appendChild(area);
+                area.focus();
+                area.select();
+                try {
+                    area.setSelectionRange(0, text.length);
+                } catch (error) {
+                }
+                var copied = false;
+                try {
+                    copied = document.execCommand('copy');
+                } catch (error) {
+                    copied = false;
+                }
+                document.body.removeChild(area);
+                return copied;
+            };
+
+            var report = function (ok) {
+                status.textContent = ok ? '链接已复制，请粘贴到浏览器地址栏打开' : '复制失败，请长按下方内容手动复制';
+                status.className = 'la-bg-status' + (ok ? '' : ' is-error');
+            };
+
+            byId('la-bg-copy').addEventListener('click', function () {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(url).then(function () {
+                        report(true);
+                    }, function () {
+                        report(legacyCopy(url));
+                    });
+                } else {
+                    report(legacyCopy(url));
+                }
+            });
+
+            byId('la-bg-continue').addEventListener('click', function () {
+                try {
+                    sessionStorage.setItem('campusExporterGuardDismissed', '1');
+                } catch (error) {
+                }
+                document.documentElement.className =
+                    document.documentElement.className.replace(/\s*la-browser-guard\b/g, '');
+                try {
+                    window.dispatchEvent(new Event('resize'));
+                } catch (error) {
+                }
+            });
+
+            var render = function (reason) {
+                if (!reason) return;
+                byId('la-bg-app').textContent = appNames[reason] || '微信';
+                if (actions[reason]) {
+                    byId('la-bg-action').textContent = '「' + actions[reason] + '」';
+                }
+                if (reason !== 'debug') return;
+
+                var info = window.__ceBrowserGuardInfo || {};
+                byId('la-bg-title').textContent = '遮罩调试信息';
+                document.querySelector('.la-bg-desc').textContent = '页面已经加载了带遮罩的版本。如果这里和你的预期不一致，请把下面的信息截图发出来。';
+                document.querySelector('.la-bg-steps').textContent = '调试模式：下面的 UA 与判定结果会说明为什么没有（或已经）弹出遮罩';
+                byId('la-bg-url').textContent = [
+                    'UA: ' + (info.ua || navigator.userAgent),
+                    'mobile=' + info.mobile + ' wechat=' + info.wechat + ' wecom=' + info.wecom +
+                    ' qq=' + info.qq + ' bridge=' + info.bridge,
+                    'forced=' + info.forced + ' reason=' + info.reason,
+                    'href=' + url
+                ].join('\n');
+                document.querySelector('.la-bg-urlwrap > span').textContent = '诊断信息（可长按复制）';
+                byId('la-browser-guard').className += ' is-debug';
+            };
+
+            if (window.__ceBrowserGuard) {
+                render(window.__ceBrowserGuard);
+                return;
+            }
+
+            // 兜底：UA 没匹配上但确实是微信 WebView（晚注入的 JSBridge）
+            var fallback = function () {
+                if (window.__ceBrowserGuard) return;
+                var bridge = false;
+                try {
+                    bridge = typeof window.WeixinJSBridge !== 'undefined';
+                } catch (error) {
+                }
+                if (!bridge) return;
+                window.__ceBrowserGuard = 'wechat';
+                if (window.__ceBrowserGuardInfo) window.__ceBrowserGuardInfo.bridge = true;
+                document.documentElement.className += ' la-browser-guard';
+                render('wechat');
+            };
+            document.addEventListener('WeixinJSBridgeReady', fallback, false);
+            window.setTimeout(fallback, 1500);
+        })();
+    </script>
+    <!-- ===================== browser-guard:end ===================== -->

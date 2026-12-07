@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+jobs/
+out/
+.tmp/
+dist/
+build/
+*.spec
+dev/test-world.zip
+dev/test-world.mca
+dev/*.png
+CampusExport-windows-*.zip
+*.7z
