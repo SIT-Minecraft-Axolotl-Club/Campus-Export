@@ -331,7 +331,7 @@ def _run_frozen_stages(stages: list, job: Path, env: dict, log, progress) -> Non
 
 def build_assets(archive: Path, job: Path, crop: dict, log, progress,
                  name: str = "world", meta_version: str = "1.21.11",
-                 client_jar: Path | None = None) -> dict:
+                 client_jar: Path | None = None, threads: int = 4) -> dict:
     """Run the full bake and return a dict describing the generated campus assets."""
     client_jar = Path(client_jar or CLIENT_JAR)
     if not client_jar.is_file():
@@ -350,10 +350,14 @@ def build_assets(archive: Path, job: Path, crop: dict, log, progress,
             exporter.write_text(exporter.read_text(encoding="utf8").replace("pc/1.21.11", f"pc/{meta_version}"),
                                 encoding="utf8")
     ensure_metadata(meta_version or "1.21.11", log=log)
+    free = shutil.disk_usage(ROOT).free / 2 ** 30
+    log(f"磁盘剩余 {free:.1f} GB（{ROOT}）；转换线程数 {max(1, threads)}")
 
     world_dir = job / "dist" / "assets" / "world"
     world_dir.mkdir(parents=True, exist_ok=True)
 
+    # Cap BLAS/numba worker threads: the baker already saturates a couple of cores and letting
+    # every stage grab all cores is what makes an unattended export freeze the whole desktop.
     env = {
         **os.environ,
         "VOXEL_CONFIG": json.dumps(crop),
@@ -363,6 +367,10 @@ def build_assets(archive: Path, job: Path, crop: dict, log, progress,
         "TEMP": str(TMP_DIR),
         "TMP": str(TMP_DIR),
         "TMPDIR": str(TMP_DIR),
+        "NUMBA_NUM_THREADS": str(max(1, threads)),
+        "OMP_NUM_THREADS": str(max(1, threads)),
+        "MKL_NUM_THREADS": str(max(1, threads)),
+        "OPENBLAS_NUM_THREADS": str(max(1, threads)),
         "PYTHONUTF8": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
@@ -546,3 +554,23 @@ def _find_walk_point(heights: np.ndarray, ix: int, iz: int):
                 continue  # roof or wall top, not walkable ground
             return cx, cz, ground
     return None
+
+
+def cleanup_job(job: Path, log=print) -> int:
+    """Delete the heavy intermediates of a finished job (voxel cache, meshes, payload).
+
+    The exported zip already contains everything LiveAtlas needs, so keeping the job directory
+    only wastes tens of GB on a large export.
+    """
+    freed = 0
+    for pattern in ("anvil-atlas-*", "payload", "dist", "tools"):
+        for path in sorted(job.glob(pattern)):
+            try:
+                size = sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+            except OSError:
+                size = 0
+            shutil.rmtree(path, ignore_errors=True)
+            freed += size
+    if freed:
+        log(f"清理中间产物，释放 {freed / 2 ** 30:.1f} GB")
+    return freed

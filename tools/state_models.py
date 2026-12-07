@@ -81,7 +81,12 @@ def bake(client,out,info,blocks,collision):
         if not exists(key):return {},[]
         data=read(key)
         tex,els=model(data['parent']) if 'parent' in data else ({},[])
-        return {**tex,**data.get('textures',{})},data.get('elements',els)
+        # 1.21.4+/26.x models can reference a sprite as an object, e.g.
+        # {"sprite": "block/redstone_dust_dot", "force_translucent": true}
+        own={key:(value.get('sprite') or value.get('texture') or value.get('asset') or '')
+             if isinstance(value,dict) else value
+             for key,value in (data.get('textures') or {}).items()}
+        return {**tex,**own},data.get('elements',els)
     @lru_cache(None)
     def blockstate(name):
         key='blockstates/'+name
@@ -142,6 +147,8 @@ def bake(client,out,info,blocks,collision):
                 if mat is not None:p=(p-origin)@mat.T+origin
                 p=(p-8)@transform.T+8
                 texname=f['texture']
+                if isinstance(texname,dict):
+                    texname=texname.get('sprite') or texname.get('texture') or 'block/stone'
                 for _ in range(20):
                     if not texname.startswith('#'):break
                     texname=tex.get(texname[1:],'block/stone')

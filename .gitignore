@@ -12,3 +12,6 @@ dev/test-world.mca
 dev/*.png
 CampusExport-windows-*.zip
 *.7z
+upload.json
+upload.err
+release.json

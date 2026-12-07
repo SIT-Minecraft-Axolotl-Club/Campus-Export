@@ -27,7 +27,10 @@ def build(archive, block_file, output):
         if filename not in paths: return {}, []
         data = read(filename)
         tex, elements = model(data["parent"]) if "parent" in data else ({}, [])
-        return {**tex, **data.get("textures", {})}, data.get("elements", elements)
+        own = {key: (value.get("sprite") or value.get("texture") or value.get("asset") or "")
+               if isinstance(value, dict) else value
+               for key, value in (data.get("textures") or {}).items()}
+        return {**tex, **own}, data.get("elements", elements)
     def pick(obj):
         if isinstance(obj, dict):
             if "model" in obj: return obj["model"]
@@ -48,8 +51,10 @@ def build(archive, block_file, output):
         state = f"assets/minecraft/blockstates/{name}.json"
         tex, cubes = model((pick(read(state)) if state in paths else None) or "block/"+name)
         def resolve(key):
+            if isinstance(key, dict):
+                key = key.get("sprite") or key.get("texture") or ""
             for _ in range(14):
-                if not key.startswith("#"): return path(key)
+                if not isinstance(key, str) or not key.startswith("#"): return path(key)
                 key = tex.get(key[1:], "")
             return ""
         faces = []

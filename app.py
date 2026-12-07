@@ -42,6 +42,8 @@ CONFIG_PATH = ROOT / "config.json"
 DEFAULT_CONFIG = {
     "metaVersion": "1.21.11",
     "outputDir": "",
+    "threads": 4,
+    "keepJobDirs": False,
     "host": "127.0.0.1",
     "port": 8780,
 }
@@ -70,6 +72,8 @@ app.config["JSON_AS_ASCII"] = False
 TASKS: dict[str, "Task"] = {}
 WORLDS: dict[str, dict] = {}
 LOCK = threading.Lock()
+#: One conversion at a time: two concurrent bakes double the CPU/RAM/disk pressure.
+BUILD_LOCK = threading.Lock()
 
 #: What the baker can read / what it uses to resolve blocks.
 SUPPORT = {
@@ -242,8 +246,18 @@ def api_build():
     markers_text = (body.get("markers") or "").strip()
     meta_version = str(CONFIG.get("metaVersion") or "1.21.11")
     client = client_info()
+    threads = int(CONFIG.get("threads") or 4)
+
+    if not BUILD_LOCK.acquire(blocking=False):
+        return jsonify({"error": "已有一个转换任务在运行，请等它结束后再试"}), 409
 
     def runner(task: Task) -> dict:
+        try:
+            return run_build(task)
+        finally:
+            BUILD_LOCK.release()
+
+    def run_build(task: Task) -> dict:
         crop = pipeline.validate_crop(polygon, height)
         task.write(f"选区 {len(crop['polygon'])} 点，Y {crop['height'][0]}..{crop['height'][1]}")
         task.write(f"原版资源：{client['version']}（{client['path']}）")
@@ -256,7 +270,7 @@ def api_build():
         job = JOBS / f"{world['id']}-{int(time.time())}"
         assets = pipeline.build_assets(Path(world["archive"]), job, crop,
                                        log=task.write, progress=task.set_progress,
-                                       name=name, meta_version=meta_version)
+                                       name=name, meta_version=meta_version, threads=threads)
         task.set_progress(0.94)
         campus_landmarks = landmark_util.to_campus_landmarks(raw_landmarks, assets["map"])
         outside = [item["name"] for item in campus_landmarks
@@ -278,6 +292,13 @@ def api_build():
         task.set_progress(0.98)
 
         manifest = json.loads((job / "payload" / "campus-assets.json").read_text(encoding="utf8"))
+        preview = output_dir / f"{archive_path.stem}-preview.webp"
+        try:
+            shutil.copy2(job / "payload" / "assets" / "world" / "overhead.webp", preview)
+        except OSError:
+            preview = None
+        if not CONFIG.get("keepJobDirs"):
+            pipeline.cleanup_job(job, log=task.write)
         return {
             "zip": f"api/download/{task.id}",
             "zipName": archive_path.name,
@@ -286,7 +307,7 @@ def api_build():
             "landmarks": campus_landmarks,
             "landmarksOutside": outside,
             "preview": f"api/preview/{task.id}",
-            "previewImage": str(job / "payload" / "assets" / "world" / "overhead.webp"),
+            "previewImage": str(preview) if preview else "",
             "world": {k: assets["world"][k] for k in ("minX", "maxX", "minZ", "maxZ", "minY", "maxY", "tile")},
             "map": assets["map"],
             "output": str(archive_path),

@@ -117,6 +117,8 @@ node preview/check.mjs
 | --- | --- |
 | `metaVersion` | PrismarineJS 元数据版本（影响方块状态/碰撞/门，默认 `1.21.11`） |
 | `outputDir` | 导出 zip 的目录；留空 = `out/` |
+| `threads` | 转换时 numba/BLAS 的线程数，默认 `4`（调大更快，但会明显抢占整机 CPU） |
+| `keepJobDirs` | 默认 `false`：导出成功后自动删除 `jobs/<id>` 里的体素缓存与网格（大导出可能几十 GB） |
 | `host` / `port` | 监听地址，默认 `127.0.0.1:8780`（只给本机用，不要对公网开放） |
 
 ## 目录
@@ -132,6 +134,14 @@ templates/ static/  前端（含从 LiveAtlas 同步的微信/QQ 遮罩）
 scripts/            build_exe.py / make_client_jar.py / inject_guard.py
 dev/                合成测试存档与冒烟脚本
 ```
+
+## 大范围导出（整个校园）
+
+- 选区越大越慢、越占盘：中间产物 = 体素缓存 + 各 LOD 区块 + 近景方块包，全图级别可能到几十 GB；
+- 导出成功后会自动清理 `jobs/<id>`（可用 `keepJobDirs: true` 保留）；**任务失败或被中断时目录会保留**，
+  确认不要了可以手动删 `jobs/<id>`；
+- 同一时间只跑一个转换（第二个会返回 409），避免两份任务把 CPU/内存/磁盘打满；
+- `threads` 默认 4；导出前建议关掉游戏/浏览器等大内存程序。
 
 ## 已知限制
 
