@@ -293,6 +293,42 @@ def _run(script: str, args: list, tools_dir: Path, cwd: Path, env: dict, log, pr
         raise PipelineError(f"{phase} 失败：{detail}")
 
 
+def _run_frozen_stages(stages: list, job: Path, env: dict, log, progress) -> None:
+    """Run every baker stage inside ONE child process.
+
+    A PyInstaller one-file build has to unpack ~300 MB before Python starts, so spawning one
+    child per stage would unpack three times. The child dispatches on --run-tools and runs the
+    stages back to back (see app.run_tools).
+    """
+    env = {**env, "CAMPUS_TOOL_STAGES": json.dumps(stages)}
+    cmd = [sys.executable, "--run-tools"]
+    log("$ --run-tools " + " | ".join(stage["script"] for stage in stages))
+    proc = subprocess.Popen(cmd, cwd=job, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, encoding="utf8",
+                            errors="replace", bufsize=1)
+    tail = []
+    for line in proc.stdout:
+        line = line.rstrip()
+        if not line:
+            continue
+        log(line)
+        tail = (tail + [line])[-40:]
+        if "Meshed" in line:
+            match = re.search(r"(\d+)\s*/\s*(\d+)", line)
+            if match and int(match.group(2)):
+                progress(0.04 + 0.51 * min(1.0, int(match.group(1)) / int(match.group(2))))
+        elif line.startswith("row ") and "states" in line:
+            progress(0.62)
+        elif "Baked" in line:
+            progress(0.86)
+        elif "block IDs resolved" in line:
+            progress(0.93)
+    code = proc.wait()
+    if code != 0:
+        detail = tail[-1] if tail else f"--run-tools 退出码 {code}"
+        raise PipelineError(f"烘焙失败：{detail}")
+
+
 def build_assets(archive: Path, job: Path, crop: dict, log, progress,
                  name: str = "world", meta_version: str = "1.21.11",
                  client_jar: Path | None = None) -> dict:
@@ -332,16 +368,22 @@ def build_assets(archive: Path, job: Path, crop: dict, log, progress,
     }
     env.pop("PYTHONPATH", None)
 
-    _run("convert_world.py", [archive], tools_dir, job, env, log, progress,
-         "地形转换", (0.04, 0.55), marker="Meshed")
+    if FROZEN:
+        _run_frozen_stages([
+            {"script": "convert_world.py", "args": [str(archive)]},
+            {"script": "state_export.py", "args": [str(archive), str(client_jar)]},
+            {"script": "vanilla_assets.py", "args": [str(client_jar), "@blocks"]},
+        ], job, env, log, progress)
+    else:
+        _run("convert_world.py", [archive], tools_dir, job, env, log, progress,
+             "地形转换", (0.04, 0.55), marker="Meshed")
+        _run("state_export.py", [archive, client_jar], tools_dir, job, env, log, progress,
+             "近景方块与碰撞", (0.55, 0.85), marker="row")
+        blocks = next(job.glob("anvil-atlas-*/blocks.json"))
+        _run("vanilla_assets.py", [client_jar, blocks], tools_dir, job, env, log, progress,
+             "材质图集", (0.85, 0.93))
     if not (world_dir / "world.json").exists():
         raise PipelineError("转换没有产出 world.json，选区里可能没有可见地形。")
-
-    _run("state_export.py", [archive, client_jar], tools_dir, job, env, log, progress,
-         "近景方块与碰撞", (0.55, 0.85), marker="row")
-    blocks = next(job.glob("anvil-atlas-*/blocks.json"))
-    _run("vanilla_assets.py", [client_jar, blocks], tools_dir, job, env, log, progress,
-         "材质图集", (0.85, 0.93))
 
     world = json.loads((world_dir / "world.json").read_text(encoding="utf8"))
     if not world.get("tiles"):

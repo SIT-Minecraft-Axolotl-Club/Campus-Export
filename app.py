@@ -326,6 +326,28 @@ def api_task(task_id: str):
     return jsonify(task.snapshot())
 
 
+def run_tools() -> None:
+    """Run every baker stage of one job inside this process (single unpack for one-file exes)."""
+    import runpy
+    stages = json.loads(os.environ.get("CAMPUS_TOOL_STAGES", "[]"))
+    if not stages:
+        raise SystemExit("CAMPUS_TOOL_STAGES is empty")
+    sys.path.insert(0, str(pipeline.TOOLS))
+    for stage in stages:
+        script = pipeline.TOOLS / stage["script"]
+        args = []
+        for arg in stage.get("args", []):
+            if arg == "@blocks":
+                found = sorted(Path.cwd().glob("anvil-atlas-*/blocks.json"))
+                if not found:
+                    raise SystemExit("blocks.json missing")
+                args.append(str(found[-1]))
+            else:
+                args.append(str(arg))
+        sys.argv = [str(script), *args]
+        runpy.run_path(str(script), run_name="__main__")
+
+
 def run_tool(argv) -> None:
     """Frozen builds re-invoke themselves to run one baker stage in a clean process."""
     import runpy
@@ -337,6 +359,9 @@ def run_tool(argv) -> None:
 
 
 if __name__ == "__main__":
+    if "--run-tools" in sys.argv:
+        run_tools()
+        raise SystemExit(0)
     if "--run-tool" in sys.argv:
         position = sys.argv.index("--run-tool")
         run_tool(sys.argv[position + 1:])

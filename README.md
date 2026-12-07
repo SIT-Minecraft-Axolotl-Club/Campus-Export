@@ -35,26 +35,23 @@ campus-assets.json       # 清单：边界、tile 数、地标数、来源存档
 
 ## 两种运行方式
 
-### 1. 双击 exe（推荐给最终用户）
+### 1. 双击 exe（推荐）
 
-构建产物是一整个文件夹，双击里面的 `CampusExport.exe` 即可：
+发布页提供的是**单文件**版本 `CampusExport.exe`（约 127 MB），Python、numpy/scipy/numba、
+Minecraft 26.3 资源、方块元数据全部内置：
 
-```
-CampusExport/
-├─ CampusExport.exe
-└─ _internal/            # Python、numpy/scipy/numba、内置 26.3 资源、方块元数据
-```
+- 双击后在**同目录**解压运行时（第一次几秒），随后起服务并自动打开浏览器
+  `http://127.0.0.1:8780`；
+- 请放在可写目录里运行：同目录会生成 `config.json`、`jobs/`、`out/`、`.tmp/`；
+- 不需要装 Python，也不需要 Minecraft 客户端，可整包拷到别的电脑；
+- 端口冲突：`CampusExport.exe --port 8781`；不想自动开浏览器：设 `CAMPUS_EXPORT_OPEN=0`。
 
-- 启动后自动打开浏览器到 `http://127.0.0.1:8780`；
-- 同目录会生成 `config.json`、`jobs/`、`out/`、`.tmp/`，可以整体拷走；
-- 不依赖机器上的 Python，也不需要在服务器上装 Minecraft 客户端；
-- 端口被占用时用 `CampusExport.exe --port 8781`，不想自动开浏览器就设 `CAMPUS_EXPORT_OPEN=0`。
-
-自己构建 exe：
+自己构建（两种产物都支持）：
 
 ```powershell
 python -m pip install pyinstaller
-python scripts/build_exe.py         # 产物在 dist/CampusExport/
+python scripts/build_exe.py --onefile   # 单文件 dist/CampusExport.exe
+python scripts/build_exe.py             # 文件夹版 dist/CampusExport/CampusExport.exe（启动更快）
 ```
 
 ### 2. 源码运行（开发用）
