@@ -15,6 +15,7 @@
     draft: null,
     dragging: false,
     panning: null,
+    vertexDrag: null,
     image: null,
     zoom: 1,
     view: { scale: 1, ox: 0, oy: 0 },
@@ -194,16 +195,49 @@
   }
 
   // ---------------------------------------------------------------- pointer
+  // Left button draws (rectangle / polygon points) and drags a vertex handle.
+  // Right or middle button pans the canvas. Wheel zooms.
+  const HANDLE_RADIUS = 10;
+
+  function vertexAt(px, py) {
+    if (!state.world || !state.image) return -1;
+    for (let index = 0; index < state.polygon.length; index++) {
+      const [sx, sy] = worldToScreen(state.polygon[index][0], state.polygon[index][1]);
+      if (Math.hypot(sx - px, sy - py) <= HANDLE_RADIUS) return index;
+    }
+    return -1;
+  }
+
+  function setCursor(value) {
+    if (canvas.style.cursor !== value) canvas.style.cursor = value;
+  }
+
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
   canvas.addEventListener('pointerdown', (event) => {
     if (!state.world || !state.image) return;
-    canvas.setPointerCapture(event.pointerId);
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch (error) {
+      // synthetic events (tests) have no capture target
+    }
     const [px, py] = localPoint(event);
     const [wx, wz] = screenToWorld(px, py);
 
-    if (state.tool === 'pan' || event.button === 1) {
+    if (event.button === 2 || event.button === 1 || state.tool === 'pan') {
       state.panning = { px, py, ox: state.view.ox, oy: state.view.oy };
+      setCursor('grabbing');
       return;
     }
+    if (event.button !== 0) return;
+
+    const vertex = vertexAt(px, py);
+    if (vertex >= 0) {
+      state.vertexDrag = { index: vertex };
+      setCursor('move');
+      return;
+    }
+
     if (state.tool === 'rect') {
       state.dragging = true;
       state.draft = [[Math.round(wx), Math.round(wz)], [Math.round(wx), Math.round(wz)],
@@ -227,16 +261,32 @@
     const [wx, wz] = screenToWorld(px, py);
     $('coordInfo').textContent = `X ${Math.round(wx)}  Z ${Math.round(wz)}`;
 
+    if (state.vertexDrag) {
+      state.polygon[state.vertexDrag.index] = [Math.round(wx), Math.round(wz)];
+      draw();
+      updateSelectionInfo();
+      return;
+    }
+
     if (state.dragging && state.draft) {
       const [x0, z0] = state.draft[0];
       state.draft = [[x0, z0], [Math.round(wx), z0], [Math.round(wx), Math.round(wz)], [x0, Math.round(wz)]];
       draw();
+      return;
     }
+
+    setCursor(vertexAt(px, py) >= 0 ? 'move' : state.tool === 'pan' ? 'grab' : 'crosshair');
   });
 
   canvas.addEventListener('pointerup', () => {
+    if (state.vertexDrag) {
+      state.vertexDrag = null;
+      setCursor('crosshair');
+      return;
+    }
     if (state.panning) {
       state.panning = null;
+      setCursor(state.tool === 'pan' ? 'grab' : 'crosshair');
       return;
     }
     if (state.dragging && state.draft) {
@@ -250,6 +300,17 @@
       state.dragging = false;
       draw();
     }
+  });
+
+  canvas.addEventListener('dblclick', (event) => {
+    if (state.tool !== 'poly' || state.polygon.length < 4) return;
+    // a double click adds the point twice; drop the duplicate so the outline stays clean
+    const last = state.polygon[state.polygon.length - 1];
+    const previous = state.polygon[state.polygon.length - 2];
+    if (Math.hypot(last[0] - previous[0], last[1] - previous[1]) <= 3) state.polygon.pop();
+    draw();
+    updateSelectionInfo();
+    event.preventDefault();
   });
 
   canvas.addEventListener('wheel', (event) => {
@@ -270,6 +331,24 @@
     const rect = canvas.getBoundingClientRect();
     return [event.clientX - rect.left, event.clientY - rect.top];
   }
+
+  // exposed for the headless selection test
+  window.__campusSelection = {
+    get polygon() {
+      return state.polygon.map((point) => [...point]);
+    },
+    get view() {
+      return { ...state.view };
+    },
+    get imageSize() {
+      return state.image ? { width: state.image.width, height: state.image.height } : null;
+    },
+    get bounds() {
+      return state.world ? [...state.world.bounds] : null;
+    },
+    worldToScreen,
+    screenToWorld,
+  };
 
   // ---------------------------------------------------------------- toolbar
   document.querySelectorAll('[data-tool]').forEach((button) => {
