@@ -52,7 +52,7 @@ DEFAULT_CONFIG = {
 def load_config() -> dict:
     config = dict(DEFAULT_CONFIG)
     if CONFIG_PATH.exists():
-        config.update(json.loads(CONFIG_PATH.read_text(encoding="utf8")))
+        config.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig")))
     else:
         try:
             CONFIG_PATH.write_text(json.dumps(config, indent=2) + "\n", encoding="utf8")
