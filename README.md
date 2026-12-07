@@ -12,6 +12,8 @@ campus-assets.json       # 清单：边界、tile 数、地标数、来源存档
 解压后覆盖到 `campus/assets/`，LiveAtlas 的实景地图就换掉了。**不导出** LiveAtlas 的页面/运行时，
 也不导出 AnvilAtlas 那套独立站点——运行时始终是 LiveAtlas 仓库里的 `pixel-campus/`。
 
+**下载**：[Releases](https://github.com/SIT-Minecraft-Axolotl-Club/Campus-Export/releases/latest) 提供单文件 `CampusExport.exe`，双击即用，不需要 Python 或 Minecraft 客户端。
+
 烘焙管线来自 [Minecraft_AnvilAtlas](https://github.com/)（`tools/`，MIT，见 `LICENSE-AnvilAtlas.txt`）。
 
 ## 和 LiveAtlas 怎么配合
