@@ -355,6 +355,16 @@
       $('progressBox').hidden = false;
       return;
     }
+    const markersText = $('markers').value.trim();
+    if (markersText && !/^https?:\/\//i.test(markersText)) {
+      try {
+        JSON.parse(markersText);
+      } catch (error) {
+        $('progressText').textContent = '地标不是合法 JSON（可以清空该框，或粘贴 marker_world.json 的 URL）';
+        $('progressBox').hidden = false;
+        return;
+      }
+    }
     $('btnBuild').disabled = true;
     $('result').hidden = true;
     const body = {

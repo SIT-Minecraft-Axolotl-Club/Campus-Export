@@ -18,6 +18,7 @@ import html
 import json
 import re
 import unicodedata
+import urllib.request
 
 TAG_RE = re.compile(r"<[^>]+>")
 SPACE_RE = re.compile(r"\s+")
@@ -55,10 +56,44 @@ def _number(value):
     return number if number == number else None  # reject NaN
 
 
+URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
+
+
+def _fetch_markers(url: str) -> str:
+    """Let people paste the Dynmap marker URL instead of the JSON body."""
+    request = urllib.request.Request(url, headers={"User-Agent": "CampusExport/1.0"})
+    with urllib.request.urlopen(request, timeout=25) as response:
+        return response.read().decode("utf-8-sig", "replace")
+
+
+def _parse_json(text: str):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as error:
+        head = text[:120].replace("\n", " ").replace("\r", " ")
+        looks_html = text.lstrip().startswith("<")
+        hint = "看起来是 HTML / 网页内容" if looks_html else "不是合法的 JSON"
+        raise ValueError(
+            f"地标数据解析失败（第 {error.lineno} 行第 {error.colno} 列）：{hint}。"
+            f"内容开头是：{head!r}。\n"
+            "请粘贴 Dynmap 的 marker_world.json 内容，或直接粘贴它的 URL"
+            "（例如 https://map.sitmc.club/tiles/_markers_/marker_world.json）；"
+            "不需要地标就把这个框清空。"
+        ) from error
+
+
 def parse_markers(payload) -> list[dict]:
     """Normalise any accepted input into a list of raw landmark dicts."""
     if isinstance(payload, str):
-        payload = json.loads(payload)
+        text = payload.strip().lstrip("\ufeff")
+        if not text:
+            raise ValueError("地标输入是空的：不需要地标请清空该输入框。")
+        if URL_RE.match(text):
+            try:
+                text = _fetch_markers(text)
+            except Exception as error:  # noqa: BLE001 - surfaced to the UI
+                raise ValueError(f"下载地标 URL 失败：{error}") from error
+        payload = _parse_json(text)
     if isinstance(payload, list):
         entries = payload
         result = []
