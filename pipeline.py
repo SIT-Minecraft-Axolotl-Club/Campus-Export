@@ -534,25 +534,44 @@ def build_visit_points(world_dir: Path, data: dict) -> dict:
 
 
 def _find_walk_point(heights: np.ndarray, ix: int, iz: int):
+    """Find a standable spot near the landmark, preferring street level over rooftops.
+
+    A flat patch alone is not enough: a large roof is flat too and its own median height
+    equals the roof height. The reference is taken from the low percentile of a wide window
+    (roads, plazas, lawns), so roofs and upper floors are rejected even when the landmark sits
+    on top of them.
+    """
     depth, width = heights.shape
-    for radius in range(6, 42, 2):
-        for step in range(24):
-            angle = step * math.pi / 12
+    wide = heights[max(0, iz - 40):iz + 41, max(0, ix - 40):ix + 41]
+    known = wide[wide > 0]
+    if known.size < 24:
+        return None
+    reference = int(np.percentile(known, 12))
+    for radius in range(6, 56, 2):
+        for step in range(32):
+            angle = step * math.pi / 16
             cx = int(round(ix + math.cos(angle) * radius))
             cz = int(round(iz + math.sin(angle) * radius))
             if not (2 <= cx < width - 2 and 2 <= cz < depth - 2):
                 continue
             ground = int(heights[cz, cx])
-            if ground <= 0:
+            if ground <= 0 or ground > reference + 4:
+                continue  # roof, upper floor or a wall top
+            patch = heights[cz - 3:cz + 4, cx - 2:cx + 3]
+            if int(patch.max()) - int(patch.min()) > 1:
                 continue
-            window = heights[cz - 3:cz + 4, cx - 2:cx + 3]
-            if int(window.max()) - int(window.min()) > 1:
-                continue
-            local = heights[max(0, cz - 16):cz + 17, max(0, cx - 16):cx + 17]
-            known = local[local > 0]
-            if known.size >= 16 and ground > int(np.median(known)) + 1:
-                continue  # roof or wall top, not walkable ground
             return cx, cz, ground
+    # last resort: closest column at the reference level, even if the ground is uneven
+    for radius in range(6, 80, 2):
+        for step in range(32):
+            angle = step * math.pi / 16
+            cx = int(round(ix + math.cos(angle) * radius))
+            cz = int(round(iz + math.sin(angle) * radius))
+            if not (2 <= cx < width - 2 and 2 <= cz < depth - 2):
+                continue
+            ground = int(heights[cz, cx])
+            if ground > 0 and ground <= reference + 2:
+                return cx, cz, ground
     return None
 
 
