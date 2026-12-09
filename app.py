@@ -67,7 +67,7 @@ def load_config() -> dict:
 CONFIG = load_config()
 app = Flask(__name__, template_folder=str(RESOURCE_ROOT / "templates"),
             static_folder=str(RESOURCE_ROOT / "static"))
-app.config["MAX_CONTENT_LENGTH"] = 1 << 30  # 1 GiB uploads
+app.config["MAX_CONTENT_LENGTH"] = 4 << 30  # 4 GiB uploads
 app.config["JSON_AS_ASCII"] = False
 
 TASKS: dict[str, "Task"] = {}
@@ -144,7 +144,8 @@ class Task:
 
 def start_task(kind: str, runner) -> Task:
     task = Task(kind)
-    TASKS[task.id] = task
+    with LOCK:
+        TASKS[task.id] = task
 
     def target():
         started = time.time()
@@ -205,20 +206,27 @@ def api_upload():
     def runner(task: Task) -> dict:
         task.write(f"接收到 {original_name} ({stored.stat().st_size / 1048576:.1f} MB)")
         task.set_progress(0.05)
-        pipeline.normalize_world(stored, archive)
+        try:
+            pipeline.normalize_world(stored, archive)
+        finally:
+            try:
+                stored.unlink(missing_ok=True)
+            except OSError:
+                pass
         task.write(f"主世界 region 已提取：{archive.stat().st_size / 1048576:.1f} MB")
         task.set_progress(0.2)
         image = UPLOADS / f"{world_id}.png"
         survey = pipeline.survey(archive, image, log=task.write)
         task.set_progress(0.95)
-        WORLDS[world_id] = {
-            "id": world_id,
-            "archive": str(archive),
-            "file": original_name,
-            "survey": survey,
-            "image": str(image),
-            "created": time.time(),
-        }
+        with LOCK:
+            WORLDS[world_id] = {
+                "id": world_id,
+                "archive": str(archive),
+                "file": original_name,
+                "survey": survey,
+                "image": str(image),
+                "created": time.time(),
+            }
         return dict(survey, worldId=world_id, image=f"api/world/{world_id}/overhead.png",
                     file=original_name)
 
@@ -232,6 +240,24 @@ def api_overhead(world_id: str):
     if not world:
         return jsonify({"error": "世界不存在"}), 404
     return send_file(world["image"], mimetype="image/png", max_age=0)
+
+
+@app.post("/api/parse-markers")
+def api_parse_markers():
+    body = request.get_json(silent=True) or {}
+    text = (body.get("markers") or "").strip()
+    if not text:
+        return jsonify({"landmarks": []})
+    try:
+        items = landmark_util.parse_markers(text)
+    except Exception as error:  # noqa: BLE001 - surfaced to the UI
+        return jsonify({"error": str(error)}), 400
+    return jsonify({
+        "landmarks": [
+            {"name": item["name"], "category": item["category"], "x": round(item["x"], 1), "z": round(item["z"], 1)}
+            for item in items
+        ]
+    })
 
 
 @app.post("/api/build")

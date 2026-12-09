@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 #: True when running from the packaged .exe (PyInstaller).
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -105,8 +105,11 @@ def survey(archive: Path, image_path: Path | None = None, log=print) -> dict:
     with zipfile.ZipFile(archive) as zipped:
         for name in zipped.namelist():
             match = REGION_RE.search(name)
-            if match and not any(dim in name for dim in DIM_RE):
-                regions[tuple(map(int, match.groups()))] = name
+            if not match or any(dim in name for dim in DIM_RE):
+                continue
+            if "dimensions" in name.split("/") and "overworld" not in name:
+                continue
+            regions[tuple(map(int, match.groups()))] = name
     if not regions:
         raise PipelineError("没有找到主世界 region 数据。")
 
@@ -115,9 +118,10 @@ def survey(archive: Path, image_path: Path | None = None, log=print) -> dict:
     x1 = (max(x for x, _ in regions) + 1) * 512
     z1 = (max(z for _, z in regions) + 1) * 512
     stride = max(1, round(max(x1 - x0, z1 - z0) / 900))
-    img = Image.new("RGB", (max(1, (x1 - x0 + stride - 1) // stride),
-                            max(1, (z1 - z0 + stride - 1) // stride)), "#151b18")
-    draw = ImageDraw.Draw(img)
+    img_w = max(1, (x1 - x0 + stride - 1) // stride)
+    img_h = max(1, (z1 - z0 + stride - 1) // stride)
+    canvas = np.full((img_h, img_w, 3), (21, 27, 24), dtype=np.uint8)
+    sample_offsets = np.arange(0, 16, stride)
 
     chunks = 0
     y_low, y_high = 320, -65
@@ -146,7 +150,7 @@ def survey(archive: Path, image_path: Path | None = None, log=print) -> dict:
                     valid = np.array([n not in EMPTY for n in names])
                     if not valid.any():
                         continue
-                    colors = np.array([appearance(n)[:3] for n in names])
+                    colors = np.array([appearance(n)[:3] for n in names], dtype=np.uint8)
                     if len(palette) > 1:
                         data = block_states.get("data")
                         if data is None:
@@ -165,18 +169,24 @@ def survey(archive: Path, image_path: Path | None = None, log=print) -> dict:
                         break
                 dx = rx * 512 + (slot % 32) * 16 - x0
                 dz = rz * 512 + (slot // 32) * 16 - z0
-                for iz in range(0, 16, stride):
-                    for ix in range(0, 16, stride):
-                        if filled[iz, ix]:
-                            draw.point(((dx + ix) // stride, (dz + iz) // stride),
-                                       fill=tuple(map(int, pixels[iz, ix])))
+                sub_filled = filled[np.ix_(sample_offsets, sample_offsets)]
+                if sub_filled.any():
+                    sz, sx = np.where(sub_filled)
+                    iz = sample_offsets[sz]
+                    ix = sample_offsets[sx]
+                    canvas[(dz + iz) // stride, (dx + ix) // stride] = pixels[iz, ix]
                 if chunks % 256 == 0:
                     log(f"扫描区块 {chunks}")
 
     if image_path:
-        img.save(image_path, "PNG")
-    low = max(-64, min(316, int(math.floor(y_low / 4) * 4)))
-    high = max(low + 4, min(320, int(math.ceil(y_high / 4) * 4)))
+        Image.fromarray(canvas).save(image_path, "PNG")
+    if y_low >= y_high:
+        low, high = -64, 188
+    else:
+        low = max(-64, min(316, int(math.floor(y_low / 4) * 4)))
+        high = max(low + 4, min(320, int(math.ceil(y_high / 4) * 4)))
+        if high - low > 252:
+            low = high - 252
     return {
         "bounds": [x0, z0, x1, z1],
         "width": x1 - x0,
@@ -345,10 +355,6 @@ def build_assets(archive: Path, job: Path, crop: dict, log, progress,
         if tools_dir.exists():
             shutil.rmtree(tools_dir)
         shutil.copytree(TOOLS, tools_dir, ignore=shutil.ignore_patterns("__pycache__"))
-        if meta_version and meta_version != "1.21.11":
-            exporter = tools_dir / "state_export.py"
-            exporter.write_text(exporter.read_text(encoding="utf8").replace("pc/1.21.11", f"pc/{meta_version}"),
-                                encoding="utf8")
     ensure_metadata(meta_version or "1.21.11", log=log)
     free = shutil.disk_usage(ROOT).free / 2 ** 30
     log(f"磁盘剩余 {free:.1f} GB（{ROOT}）；转换线程数 {max(1, threads)}")
@@ -364,6 +370,7 @@ def build_assets(archive: Path, job: Path, crop: dict, log, progress,
         "VOXEL_CACHE": str(job),
         "VOXEL_OUTPUT": str(world_dir),
         "VOXEL_DIST": str(job / "dist"),
+        "VOXEL_META_VERSION": str(meta_version or "1.21.11"),
         "TEMP": str(TMP_DIR),
         "TMP": str(TMP_DIR),
         "TMPDIR": str(TMP_DIR),
@@ -387,7 +394,10 @@ def build_assets(archive: Path, job: Path, crop: dict, log, progress,
              "地形转换", (0.04, 0.55), marker="Meshed")
         _run("state_export.py", [archive, client_jar], tools_dir, job, env, log, progress,
              "近景方块与碰撞", (0.55, 0.85), marker="row")
-        blocks = next(job.glob("anvil-atlas-*/blocks.json"))
+        block_files = sorted(job.glob("anvil-atlas-*/blocks.json"), key=lambda p: p.stat().st_mtime)
+        if not block_files:
+            raise PipelineError("地形转换没有产出 blocks.json。")
+        blocks = block_files[-1]
         _run("vanilla_assets.py", [client_jar, blocks], tools_dir, job, env, log, progress,
              "材质图集", (0.85, 0.93))
     if not (world_dir / "world.json").exists():
@@ -402,8 +412,15 @@ def build_assets(archive: Path, job: Path, crop: dict, log, progress,
                     "width": map_info["mapWidth"], "height": map_info["mapHeight"]}
     (world_dir / "world.json").write_text(json.dumps(world, separators=(",", ":")), encoding="utf8")
 
+    cache_dirs = sorted(job.glob("anvil-atlas-*"), key=lambda p: p.stat().st_mtime)
     progress(0.93)
-    return {"world": world, "map": map_info, "worldDir": world_dir, "name": name}
+    return {
+        "world": world,
+        "map": map_info,
+        "worldDir": world_dir,
+        "cacheDir": cache_dirs[-1] if cache_dirs else None,
+        "name": name,
+    }
 
 
 def crop_overhead(world_dir: Path, world: dict, polygon=None) -> dict:
@@ -462,7 +479,7 @@ def export_payload(job: Path, out_dir: Path, assets: dict, landmarks: list, spaw
     (payload / "assets" / "landmarks.json").write_text(
         json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
 
-    visits = build_visit_points(payload / "assets" / "world", data)
+    visits = build_visit_points(payload / "assets" / "world", data, cache_dir=assets.get("cacheDir"))
     (payload / "assets" / "visit-points.json").write_text(
         json.dumps(visits, ensure_ascii=False, separators=(",", ":")), encoding="utf8")
 
@@ -496,7 +513,37 @@ def export_payload(job: Path, out_dir: Path, assets: dict, landmarks: list, spaw
 # ---------------------------------------------------------------------------------------
 # visit points
 # ---------------------------------------------------------------------------------------
-def build_visit_points(world_dir: Path, data: dict) -> dict:
+NON_WALKABLE_EXACT = {
+    "air", "water", "lava", "bubble_column", "seagrass", "tall_seagrass", "kelp", "kelp_plant",
+    "lily_pad", "vine", "cobweb", "cactus", "magma_block", "campfire", "soul_campfire",
+    "sweet_berry_bush", "powder_snow", "iron_bars", "chain", "glass_pane", "end_rod",
+    "scaffolding", "bamboo",
+}
+NON_WALKABLE_SUBSTRINGS = ("_leaves", "_fence", "_wall", "_pane", "_bars", "stained_glass", "water")
+
+
+def _build_walkable_mask(cache_dir: Path | None, shape: tuple[int, int]) -> np.ndarray | None:
+    if not cache_dir:
+        return None
+    tops_path = Path(cache_dir) / "tops.npy"
+    blocks_path = Path(cache_dir) / "blocks.json"
+    if not (tops_path.is_file() and blocks_path.is_file()):
+        return None
+    try:
+        tops = np.load(tops_path)
+        names = json.loads(blocks_path.read_text(encoding="utf8"))
+        if tops.shape != shape or not names:
+            return None
+        ok = np.array([
+            bool(i) and n not in NON_WALKABLE_EXACT and not any(s in n for s in NON_WALKABLE_SUBSTRINGS)
+            for i, n in enumerate(names)
+        ], dtype=bool)
+        return ok[np.clip(tops, 0, len(ok) - 1)]
+    except Exception:
+        return None
+
+
+def build_visit_points(world_dir: Path, data: dict, cache_dir: Path | None = None) -> dict:
     """Pick a standable walk point near each landmark from the baked height map.
 
     The viewer expects [x, y, z, dirX, dirZ] where y is the *feet* level and (dirX, dirZ)
@@ -507,6 +554,7 @@ def build_visit_points(world_dir: Path, data: dict) -> dict:
     width, depth = world["maxX"] - min_x, world["maxZ"] - min_z
     heights_raw = np.frombuffer(gzip.decompress((world_dir / "heights.bin.gz").read_bytes()), np.uint8)
     heights = heights_raw.reshape(depth, width).astype(np.int16)
+    walkable = _build_walkable_mask(cache_dir, heights.shape)
 
     visits = {}
     for landmark in data.get("landmarks", []):
@@ -517,7 +565,7 @@ def build_visit_points(world_dir: Path, data: dict) -> dict:
         ix, iz = int(round(x - min_x)), int(round(z - min_z))
         if not (0 <= ix < width and 0 <= iz < depth):
             continue
-        point = _find_walk_point(heights, ix, iz)
+        point = _find_walk_point(heights, ix, iz, walkable)
         if not point:
             continue
         cx, cz, ground = point
@@ -527,51 +575,63 @@ def build_visit_points(world_dir: Path, data: dict) -> dict:
             round(cx + min_x + 0.5, 1),
             int(ground + min_y),
             round(cz + min_z + 0.5, 1),
-            round(dx / length * 2) / 2 or 0,
-            round(dz / length * 2) / 2 or 0,
+            round(dx / length, 3),
+            round(dz / length, 3),
         ]}
     return visits
 
 
-def _find_walk_point(heights: np.ndarray, ix: int, iz: int):
-    """Find a standable spot near the landmark, preferring street level over rooftops.
+def _find_walk_point(heights: np.ndarray, ix: int, iz: int, walkable: np.ndarray | None = None):
+    """Find a standable spot near the landmark, preferring street level over rooftops/water.
 
-    A flat patch alone is not enough: a large roof is flat too and its own median height
-    equals the roof height. The reference is taken from the low percentile of a wide window
-    (roads, plazas, lawns), so roofs and upper floors are rejected even when the landmark sits
-    on top of them.
+    A flat patch alone is not enough: a large roof or river is flat too. The reference is
+    taken from the low percentile of walkable ground in a wide window (roads, plazas, lawns),
+    so roofs, rivers, and tree canopies are rejected even when the landmark sits near them.
     """
     depth, width = heights.shape
-    wide = heights[max(0, iz - 40):iz + 41, max(0, ix - 40):ix + 41]
-    known = wide[wide > 0]
+    z0, z1 = max(0, iz - 40), iz + 41
+    x0, x1 = max(0, ix - 40), ix + 41
+    wide = heights[z0:z1, x0:x1]
+    if walkable is not None:
+        wide_ok = walkable[z0:z1, x0:x1] & (wide > 0)
+        known = wide[wide_ok] if wide_ok.sum() >= 24 else wide[wide > 0]
+    else:
+        known = wide[wide > 0]
     if known.size < 24:
         return None
     reference = int(np.percentile(known, 12))
-    for radius in range(6, 56, 2):
-        for step in range(32):
-            angle = step * math.pi / 16
-            cx = int(round(ix + math.cos(angle) * radius))
-            cz = int(round(iz + math.sin(angle) * radius))
-            if not (2 <= cx < width - 2 and 2 <= cz < depth - 2):
-                continue
-            ground = int(heights[cz, cx])
-            if ground <= 0 or ground > reference + 4:
-                continue  # roof, upper floor or a wall top
-            patch = heights[cz - 3:cz + 4, cx - 2:cx + 3]
-            if int(patch.max()) - int(patch.min()) > 1:
-                continue
-            return cx, cz, ground
-    # last resort: closest column at the reference level, even if the ground is uneven
-    for radius in range(6, 80, 2):
-        for step in range(32):
-            angle = step * math.pi / 16
-            cx = int(round(ix + math.cos(angle) * radius))
-            cz = int(round(iz + math.sin(angle) * radius))
-            if not (2 <= cx < width - 2 and 2 <= cz < depth - 2):
-                continue
-            ground = int(heights[cz, cx])
-            if ground > 0 and ground <= reference + 2:
+    # First pass requires walkable solid ground; second pass relaxes walkable check only if needed.
+    passes = (True, False) if walkable is not None else (False,)
+    for require_walkable in passes:
+        for radius in range(6, 56, 2):
+            for step in range(32):
+                angle = step * math.pi / 16
+                cx = int(round(ix + math.cos(angle) * radius))
+                cz = int(round(iz + math.sin(angle) * radius))
+                if not (2 <= cx < width - 2 and 2 <= cz < depth - 2):
+                    continue
+                if require_walkable and not walkable[cz - 1:cz + 2, cx - 1:cx + 2].all():
+                    continue
+                ground = int(heights[cz, cx])
+                if ground <= 0 or ground > reference + 4:
+                    continue  # roof, upper floor or a wall top
+                patch = heights[cz - 3:cz + 4, cx - 2:cx + 3]
+                if int(patch.max()) - int(patch.min()) > 1:
+                    continue
                 return cx, cz, ground
+        # last resort within this pass: closest column at the reference level
+        for radius in range(6, 80, 2):
+            for step in range(32):
+                angle = step * math.pi / 16
+                cx = int(round(ix + math.cos(angle) * radius))
+                cz = int(round(iz + math.sin(angle) * radius))
+                if not (2 <= cx < width - 2 and 2 <= cz < depth - 2):
+                    continue
+                if require_walkable and not walkable[cz, cx]:
+                    continue
+                ground = int(heights[cz, cx])
+                if ground > 0 and ground <= reference + 2:
+                    return cx, cz, ground
     return None
 
 
