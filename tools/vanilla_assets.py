@@ -11,6 +11,15 @@ import numpy as np
 from PIL import Image
 from leaf_colors import LEAF_TINT
 
+GRASS_TINT_TEXTURES = {
+    "block/grass_block_top", "block/grass_block_side_overlay", "block/short_grass",
+    "block/tall_grass_bottom", "block/tall_grass_top", "block/fern", "block/large_fern_bottom",
+    "block/large_fern_top", "block/vine", "block/lily_pad", "block/sugar_cane",
+    "block/bush", "block/leaf_litter", "block/pink_petals_stem", "block/wildflowers_stem",
+}
+WATER_TINT_TEXTURES = {"block/water_still", "block/water_flow"}
+REDSTONE_TINT_TEXTURES = {"block/redstone_dust_dot", "block/redstone_dust_line0", "block/redstone_dust_line1"}
+
 def build(archive, block_file, output):
     jar = zipfile.ZipFile(archive)
     paths = set(jar.namelist())
@@ -78,9 +87,12 @@ def build(archive, block_file, output):
             base=np.array(cfg['palette'][id][:3])/255
             if name.endswith("_leaves"):
                 tint=np.array(LEAF_TINT.get(name,(1.,1.,1.)))
-            elif key in ("block/grass_block_top","block/short_grass","block/fern","block/vine"):
-                tint=np.array([.57,.78,.39])
-            if key=="block/water_still":tint=np.array([.30,.55,.79])
+            elif key in GRASS_TINT_TEXTURES:
+                tint=np.array([.56,.78,.40])
+            elif key in WATER_TINT_TEXTURES:
+                tint=np.array([.33,.61,.90])
+            elif key in REDSTONE_TINT_TEXTURES:
+                tint=np.array([.70,.17,.12])
             rgb=original[:,:,:3]*tint
             if not native:rgb*=base/np.maximum(.05,rgb.mean((0,1)))
             alpha=original[:,:,3:]
@@ -99,28 +111,56 @@ def build(archive, block_file, output):
         row,col=divmod(i,columns)
         atlas[row*32:(row+1)*32,col*32:(col+1)*32]=np.pad(t,((8,8),(8,8),(0,0)),mode="edge")
     Image.fromarray(atlas).save(world/"blocks.png",optimize=True)
-    data={"columns":columns,"rows":rows,"faces":index,"average":[t.mean((0,1)).round().astype(int).tolist() for t in tiles],"native":matched}
+    averages=[t.mean((0,1)).round().astype(int).tolist() for t in tiles]
+    data={"columns":columns,"rows":rows,"faces":index,"average":averages,"native":matched}
     (world/"materials.json").write_text(json.dumps(data,separators=(',',':')))
+    # Sync world.json palette RGBs, surface.webp, and overhead.webp to exact vanilla atlas averages
+    # so coarse/mid/shell LODs match near-range block models without color seams.
+    top_rgb=np.asarray([cfg['palette'][i][:3] for i in range(len(materials))],dtype=np.uint8)
+    for i in range(1,len(materials)):
+        avg=averages[index[i][1]]
+        top_rgb[i]=avg
+        cfg['palette'][i][:3]=avg
+    (world/"world.json").write_text(json.dumps(cfg,separators=(',',':')),encoding="utf8")
+    tops_path=block_file.parent/"tops.npy"
+    if tops_path.is_file():
+        tops=np.load(tops_path)
+        rgb=top_rgb[tops]
+        Image.fromarray(rgb).save(world/"surface.webp",lossless=True,method=4)
+        light_path=world/"light.png"
+        if light_path.is_file():
+            light=np.asarray(Image.open(light_path).convert("RGB"),dtype=np.float32)
+            horizon,ao,hh=light[:,:,0],light[:,:,1],light[:,:,2]
+            sh=np.clip((horizon-hh+.7)/3,0,1)*.26+ao/1100
+            mini=rgb[::2,::2,:].astype(np.float32)*(1-sh[:,:,None])
+            h_img,w_img=rgb.shape[:2]
+            Image.fromarray(mini.clip(0,255).astype(np.uint8)).resize(
+                (960,max(1,round(960*h_img/w_img))),Image.Resampling.LANCZOS
+            ).save(world/"overhead.webp",quality=88)
     texture_paths={"steve":"entity/player/wide/steve","elytra":"entity/equipment/wings/elytra","axolotl":"entity/axolotl/axolotl_lucy","firework":"item/firework_rocket","powder":"item/gunpowder"}
     for dst,src in texture_paths.items():
-        (dest/(dst+".png")).write_bytes(jar.read("assets/minecraft/textures/"+src+".png"))
+        entry="assets/minecraft/textures/"+src+".png"
+        if entry in paths:
+            (dest/(dst+".png")).write_bytes(jar.read(entry))
     # The same vanilla item shown in the pilot's hand is the lobby mode icon.
-    item=Image.open(dest/"firework.png").convert("RGBA")
-    canvas=Image.new("RGBA",(20,20));canvas.paste(item,(2,2))
-    canvas.resize((240,240),Image.Resampling.NEAREST).save(output/"assets/rocket.png")
+    if (dest/"firework.png").is_file():
+        item=Image.open(dest/"firework.png").convert("RGBA")
+        canvas=Image.new("RGBA",(20,20));canvas.paste(item,(2,2))
+        canvas.resize((240,240),Image.Resampling.NEAREST).save(output/"assets/rocket.png")
     # Render the three visible faces of the original grass block into its isometric icon.
-    ids=index[materials.index("grass_block") if "grass_block" in materials else len(materials)-1];canvas=Image.new("RGBA",(128,128))
-    from PIL import ImageDraw
-    draw=ImageDraw.Draw(canvas)
-    def project(x,y,z):return (round(64+(x-z)*3.05),round(61+(x+z)*1.43-y*2.9))
-    for face,ix,shade in [('top',ids[1],1.03),('east',ids[0],.72),('south',ids[0],.87)]:
-        for j in range(16):
-            for i in range(16):
-                if face=='top':pts=[(i,16,j),(i+1,16,j),(i+1,16,j+1),(i,16,j+1)]
-                elif face=='east':pts=[(16,16-j,i),(16,15-j,i),(16,15-j,i+1),(16,16-j,i+1)]
-                else:pts=[(i,16-j,16),(i+1,16-j,16),(i+1,15-j,16),(i,15-j,16)]
-                draw.polygon([project(*v) for v in pts],fill=tuple((tiles[ix][j,i]*shade).clip(0,255).astype(int))+(255,))
-    canvas.resize((256,256),Image.Resampling.NEAREST).save(output/"assets/grass-block.png")
+    if index:
+        ids=index[materials.index("grass_block") if "grass_block" in materials else len(materials)-1];canvas=Image.new("RGBA",(128,128))
+        from PIL import ImageDraw
+        draw=ImageDraw.Draw(canvas)
+        def project(x,y,z):return (round(64+(x-z)*3.05),round(61+(x+z)*1.43-y*2.9))
+        for face,ix,shade in [('top',ids[1],1.03),('east',ids[0],.72),('south',ids[0],.87)]:
+            for j in range(16):
+                for i in range(16):
+                    if face=='top':pts=[(i,16,j),(i+1,16,j),(i+1,16,j+1),(i,16,j+1)]
+                    elif face=='east':pts=[(16,16-j,i),(16,15-j,i),(16,15-j,i+1),(16,16-j,i+1)]
+                    else:pts=[(i,16-j,16),(i+1,16-j,16),(i+1,15-j,16),(i,15-j,16)]
+                    draw.polygon([project(*v) for v in pts],fill=tuple((tiles[ix][j,i]*shade).clip(0,255).astype(int))+(255,))
+        canvas.resize((256,256),Image.Resampling.NEAREST).save(output/"assets/grass-block.png")
     print(f"{matched}/{len(materials)} block IDs resolved from the client; {len(tiles)} atlas tiles.")
 
 if __name__ == "__main__":

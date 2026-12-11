@@ -179,6 +179,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   overflow: hidden;
 }
 
+.canvas-wrap.drag-over {
+  outline: 0.2rem dashed var(--background-selected);
+  outline-offset: -0.6rem;
+}
+
 canvas { display: block; touch-action: none; cursor: crosshair; }
 
 .empty {
@@ -213,6 +218,8 @@ canvas { display: block; touch-action: none; cursor: crosshair; }
 .field:last-of-type { border-bottom: none; }
 .field > label { display: block; font-size: 1.15rem; color: var(--text-subtle); margin-bottom: .6rem; }
 .field small { display: block; margin-top: .6rem; font-size: 1.05rem; line-height: 1.6; color: var(--text-subtle); }
+.field small.warn { color: #f0b27a; }
+.field small.ok { color: #8ad39b; }
 
 input[type="text"], input[type="number"], textarea, select {
   width: 100%;

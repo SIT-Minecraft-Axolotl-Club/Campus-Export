@@ -20,7 +20,7 @@ if %errorlevel% neq 0 (
 )
 
 echo [3/3] 启动导出器： http://127.0.0.1:8780
-".venv\Scripts\python.exe" -m waitress --host=127.0.0.1 --port=8780 --threads=8 app:app
+".venv\Scripts\python.exe" -m waitress --host=127.0.0.1 --port=8780 --threads=8 --max-request-body-size=4294967296 app:app
 goto :eof
 
 :fail

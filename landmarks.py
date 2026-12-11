@@ -103,12 +103,13 @@ def parse_markers(payload) -> list[dict]:
             x, z = _number(item.get("x")), _number(item.get("z"))
             if x is None or z is None:
                 continue
+            y_val = _number(item.get("y"))
             result.append({
                 "id": item.get("id") or "",
                 "name": strip_html(item.get("name") or item.get("label") or f"地点 {index + 1}"),
                 "category": strip_html(item.get("category") or item.get("set") or "地点") or "地点",
                 "x": x,
-                "y": _number(item.get("y")) or 40,
+                "y": 40 if y_val is None else y_val,
                 "z": z,
                 "description": strip_html(item.get("description") or item.get("desc") or ""),
             })
@@ -120,12 +121,13 @@ def parse_markers(payload) -> list[dict]:
     if "sets" in payload:
         result = []
         for category, marker_id, marker in _iter_dynmap(payload):
+            y_val = _number(marker.get("y"))
             result.append({
                 "id": marker_id or "",
                 "name": strip_html(marker.get("label") or marker.get("name") or marker_id),
                 "category": category,
                 "x": _number(marker.get("x")),
-                "y": _number(marker.get("y")) or 40,
+                "y": 40 if y_val is None else y_val,
                 "z": _number(marker.get("z")),
                 "description": strip_html(marker.get("desc") or marker.get("description") or ""),
             })

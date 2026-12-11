@@ -3,7 +3,7 @@
 Usage: python state_export.py world.zip java-client.jar
 Collision metadata: PrismarineJS/minecraft-data, pc/1.21.11, MIT.
 """
-import argparse, gzip, json, struct, tempfile, zipfile, urllib.request
+import argparse, gzip, json, os, struct, tempfile, zipfile, urllib.request
 from functools import lru_cache
 from pathlib import Path
 from io import BytesIO
@@ -15,11 +15,12 @@ LOW=-64
 HIGH=320
 BUNDLE=64
 OUT=OUTPUT/'detail'
+META_VERSION=os.environ.get('VOXEL_META_VERSION') or '1.21.11'
 def load_meta(name):
     path=Path(tempfile.gettempdir())/('sit-'+name+'.json')
     if not path.exists():
-        urllib.request.urlretrieve('https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/pc/1.21.11/'+name+'.json',path)
-    return json.loads(path.read_text())
+        urllib.request.urlretrieve(f'https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/pc/{META_VERSION}/{name}.json',path)
+    return json.loads(path.read_text(encoding='utf8'))
 def variants(block):
     return [(s['name'],s.get('values',['true','false'])) for s in block['states']]
 def main(archive,client):
@@ -42,7 +43,7 @@ def main(archive,client):
         return ids[state]
     footprint=mask();bundles=[]
     with zipfile.ZipFile(archive) as world:
-        paths={p.split('/')[-1]:p for p in world.namelist() if '/region/' in '/'+p and not any(v in p for v in ('DIM-1/','DIM1/','the_nether/','the_end/'))}
+        paths={p.split('/')[-1]:p for p in world.namelist() if '/region/' in '/'+p and not any(v in p for v in ('DIM-1/','DIM1/','the_nether/','the_end/')) and ('dimensions' not in p.split('/') or 'overworld' in p)}
         for rz in range(Z0//512,(Z1-1)//512+1):
             for rx in range(X0//512,(X1-1)//512+1):
                 filename=paths.get(f'r.{rx}.{rz}.mca')

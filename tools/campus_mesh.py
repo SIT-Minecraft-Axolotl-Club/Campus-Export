@@ -185,6 +185,7 @@ def build(cache):
     heights=np.zeros((D,W),np.uint8)
     tops=np.zeros((D,W),np.uint16)
     column_data(v,heights,tops)
+    np.save(cache/'tops.npy',tops)
     zipped(OUTPUT/'heights.bin.gz',heights.tobytes())
     # Nearest terrain colour at full block resolution preserves roads and field markings at every LOD.
     rgb=colors[tops,:3]

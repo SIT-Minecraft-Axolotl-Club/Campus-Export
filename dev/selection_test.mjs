@@ -1,14 +1,22 @@
 // Headless test for the new selection UX: drag a vertex with the left button,
 // pan with the right button, and confirm the polygon/view actually change.
 import {spawn} from 'node:child_process';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 
-const CHROME = process.env.CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BROWSER_CANDIDATES = [
+  process.env.CHROME,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+].filter(Boolean);
+const CHROME = BROWSER_CANDIDATES.find((candidate) => fsSync.existsSync(candidate)) || BROWSER_CANDIDATES[0];
 const BASE = process.env.BASE || 'http://127.0.0.1:8780/';
 const PORT = Number(process.env.CDP_PORT || 9350);
-const OUT = path.resolve(process.env.OUT || 'D:/project/campus-exporter/dev');
-const WORLD = path.resolve(process.env.WORLD || 'D:/project/campus-exporter/dev/test-world.zip');
+const OUT = path.resolve(process.env.OUT || HERE);
+const WORLD = path.resolve(process.env.WORLD || path.join(HERE, 'test-world.zip'));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class CDP {

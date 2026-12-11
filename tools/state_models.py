@@ -137,11 +137,19 @@ def bake(client,out,info,blocks,collision):
             lo=np.array(e['from']);hi=np.array(e['to'])
             rot=e.get('rotation'); mat=None
             if rot:
-                axis=rot['axis'];angle=rot['angle'];origin=np.array(rot['origin'])
-                mat=rotation(axis,angle)
-                if rot.get('rescale'):
-                    scale=np.ones(3)/math.cos(math.radians(angle));scale['xyz'.index(axis)]=1
-                    mat=np.diag(scale) @ mat
+                origin=np.array(rot['origin'])
+                if 'axis' in rot:
+                    axis=rot['axis'];angle=rot['angle']
+                    mat=rotation(axis,angle)
+                    if rot.get('rescale'):
+                        scale=np.ones(3)/math.cos(math.radians(angle));scale['xyz'.index(axis)]=1
+                        mat=np.diag(scale) @ mat
+                else:
+                    # Minecraft 1.21.11+/26.x Euler rotation: {"x": deg, "y": deg, "z": deg, "origin": [...]}
+                    mat=np.eye(3)
+                    for ax in ('x','y','z'):
+                        if rot.get(ax):
+                            mat=rotation(ax,rot[ax]) @ mat
             for direction,f in e.get('faces',{}).items():
                 face=DIRECTIONS.index(direction);p=lo+np.array(CORNERS[face])*(hi-lo)
                 if mat is not None:p=(p-origin)@mat.T+origin
@@ -152,8 +160,9 @@ def bake(client,out,info,blocks,collision):
                 for _ in range(20):
                     if not texname.startswith('#'):break
                     texname=tex.get(texname[1:],'block/stone')
-                liquid=name in ('water','bubble_column')
-                tint=(2 if liquid else 3 if name=='redstone_wire' else 1) if 'tintindex' in f or liquid else 0
+                liquid=name in ('water','bubble_column','water_cauldron')
+                tint=(2 if liquid else 3 if name=='redstone_wire' else 1) if 'tintindex' in f or name in ('water','bubble_column') else 0
+                if name in ('lava_cauldron','powder_snow_cauldron','stonecutter'):tint=0
                 if name.endswith('_leaves'):tint=LEAF_TINT.get(name,0)
                 ix=tile(texname,tint)
                 cull=-1

@@ -53,7 +53,7 @@ def make_volume(archive,cache):
     ids={'air':0}
     blocks=0
     with zipfile.ZipFile(archive) as zipped:
-        paths={s.split('/')[-1]:s for s in zipped.namelist() if '/region/' in '/'+s and not any(v in s for v in ('DIM-1/','DIM1/','the_nether/','the_end/'))}
+        paths={s.split('/')[-1]:s for s in zipped.namelist() if '/region/' in '/'+s and not any(v in s for v in ('DIM-1/','DIM1/','the_nether/','the_end/')) and ('dimensions' not in s.split('/') or 'overworld' in s)}
         for rz in range(Z0//512,(Z1-1)//512+1):
             for rx in range(X0//512,(X1-1)//512+1):
                 name=f'r.{rx}.{rz}.mca'
